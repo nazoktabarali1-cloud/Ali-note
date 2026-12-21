@@ -11,25 +11,39 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import com.note.app.audio.VoiceRecorderManager
 import com.note.app.data.AppLanguage
 import com.note.app.data.AppThemeMode
 import com.note.app.data.NoteRepository
 import com.note.app.data.PreferencesManager
+import com.note.app.export.ExportMarkdownZipUtil
 import com.note.app.export.NoteExporter
 import com.note.app.model.Note
 import com.note.app.reminder.ReminderScheduler
+import com.note.app.sync.CloudSyncManager
 import com.note.app.ui.i18n.stringsFor
+import com.note.app.ui.screens.CloudSyncDialog
 import com.note.app.ui.screens.HomeScreen
 import com.note.app.ui.screens.PinLockScreen
 import com.note.app.ui.theme.NoteTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -52,9 +66,64 @@ class MainActivity : ComponentActivity() {
             var statusMessage by remember { mutableStateOf<String?>(null) }
             var pendingExportNotes by remember { mutableStateOf<List<Note>>(emptyList()) }
 
+            var isCloudSyncOpen by remember { mutableStateOf(false) }
+            var isSyncing by remember { mutableStateOf(false) }
+            var syncServerUrl by remember { mutableStateOf(prefs.getSyncServerUrl()) }
+            var syncApiKey by remember { mutableStateOf(prefs.getSyncApiKey()) }
+            var syncUserId by remember { mutableStateOf(prefs.getSyncUserId()) }
+            var lastSyncAt by remember { mutableLongStateOf(prefs.getLastSyncAt()) }
+
+            var isGridView by remember { mutableStateOf(prefs.isGridView()) }
+            var fontScale by remember { mutableFloatStateOf(prefs.getFontScale()) }
+            var autoLockMinutes by remember { mutableIntStateOf(prefs.getAutoLockMinutes()) }
+            var lastBackgroundAt by remember { mutableLongStateOf(0L) }
+
             val strings = remember(language) { stringsFor(language) }
             val isRtl = language == AppLanguage.FA
             val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+            // قفل خودکار برنامه هنگام بازگشت از پس‌زمینه
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, isPinEnabled, autoLockMinutes) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            lastBackgroundAt = System.currentTimeMillis()
+                        }
+                        Lifecycle.Event.ON_START -> {
+                            if (isPinEnabled && autoLockMinutes > 0 && lastBackgroundAt > 0L) {
+                                val elapsed = System.currentTimeMillis() - lastBackgroundAt
+                                if (elapsed >= autoLockMinutes * 60L * 1000L) {
+                                    isUnlocked = false
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            fun triggerAutoSyncIfEnabled(currentNotes: List<Note>) {
+                if (!prefs.isAutoSyncEnabled()) return
+                val snapshot = repository.exportNotesAsJson(currentNotes)
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        CloudSyncManager.pushNotes(
+                            serverUrl = prefs.getSyncServerUrl(),
+                            apiKey = prefs.getSyncApiKey(),
+                            userId = prefs.getSyncUserId(),
+                            notesJson = snapshot
+                        )
+                    }
+                    if (result.success) {
+                        val now = System.currentTimeMillis()
+                        prefs.setLastSyncAt(now)
+                        lastSyncAt = now
+                    }
+                }
+            }
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
@@ -94,6 +163,26 @@ class MainActivity : ComponentActivity() {
                             stream.write(html.toByteArray(Charsets.UTF_8))
                         }
                         statusMessage = strings.exportSavedSuccess
+                    } catch (_: Exception) {
+                        statusMessage = strings.exportSavedError
+                    }
+                }
+            }
+
+            val exportZipLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/zip")
+            ) { uri ->
+                if (uri != null) {
+                    try {
+                        var count = 0
+                        contentResolver.openOutputStream(uri)?.use { stream ->
+                            count = ExportMarkdownZipUtil.writeNotesAsMarkdownZip(
+                                notes = pendingExportNotes.ifEmpty { notes },
+                                outputStream = stream,
+                                untitledLabel = strings.untitledNote
+                            )
+                        }
+                        statusMessage = if (isRtl) "$count فایل Markdown در ZIP ذخیره شد." else "Exported $count Markdown file(s) to ZIP."
                     } catch (_: Exception) {
                         statusMessage = strings.exportSavedError
                     }
@@ -169,9 +258,13 @@ class MainActivity : ComponentActivity() {
                                 notes = notes,
                                 themeMode = themeMode,
                                 isPinEnabled = isPinEnabled,
+                                isGridView = isGridView,
+                                fontScale = fontScale,
+                                autoLockMinutes = autoLockMinutes,
                                 strings = strings,
                                 statusMessage = statusMessage,
                                 onStatusMessageShown = { statusMessage = null },
+                                onVerifyPin = { pin -> prefs.verifyPin(pin) },
                                 onToggleLanguage = {
                                     val next = if (language == AppLanguage.FA) AppLanguage.EN else AppLanguage.FA
                                     language = next
@@ -186,6 +279,19 @@ class MainActivity : ComponentActivity() {
                                     themeMode = next
                                     prefs.setThemeMode(next)
                                 },
+                                onToggleGridView = {
+                                    isGridView = !isGridView
+                                    prefs.setGridView(isGridView)
+                                },
+                                onFontScaleChange = { newScale ->
+                                    fontScale = newScale
+                                    prefs.setFontScale(newScale)
+                                },
+                                onAutoLockMinutesChange = { mins ->
+                                    autoLockMinutes = mins
+                                    prefs.setAutoLockMinutes(mins)
+                                    statusMessage = if (isRtl) "زمان قفل خودکار ذخیره شد." else "Auto-lock updated."
+                                },
                                 onSaveNote = { note ->
                                     if (note.reminderAt != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         val granted = ContextCompat.checkSelfPermission(
@@ -198,9 +304,27 @@ class MainActivity : ComponentActivity() {
                                     }
                                     notes = repository.upsertNote(notes, note)
                                     reminderScheduler.scheduleOrCancel(note)
+                                    triggerAutoSyncIfEnabled(notes)
                                 },
                                 onTogglePin = { noteId ->
                                     notes = repository.togglePin(notes, noteId)
+                                },
+                                onToggleLock = { noteId ->
+                                    if (!isPinEnabled) {
+                                        statusMessage = if (isRtl) "ابتدا قفل امنیتی (PIN) را فعال کنید." else "Enable PIN lock first."
+                                    } else {
+                                        notes = repository.toggleLock(notes, noteId)
+                                    }
+                                },
+                                onDuplicateNote = { noteId ->
+                                    notes = repository.duplicateNote(notes, noteId)
+                                    statusMessage = if (isRtl) "نسخه کپی یادداشت ساخته شد." else "Note duplicated."
+                                },
+                                onRenameTag = { oldTag, newTag ->
+                                    notes = repository.renameTag(notes, oldTag, newTag)
+                                },
+                                onDeleteTag = { tag ->
+                                    notes = repository.deleteTag(notes, tag)
                                 },
                                 onToggleChecklistItem = { noteId, itemId ->
                                     notes = repository.toggleChecklistItem(notes, noteId, itemId)
@@ -219,12 +343,8 @@ class MainActivity : ComponentActivity() {
                                     reminderScheduler.cancel(noteId)
                                     notes.firstOrNull { it.id == noteId }?.let { target ->
                                         voiceManager.deleteAudioFile(target.audioPath)
-                                        target.drawingPath?.let { path ->
-                                            try { File(path).delete() } catch (_: Exception) {}
-                                        }
-                                        target.imagePaths.forEach { path ->
-                                            try { File(path).delete() } catch (_: Exception) {}
-                                        }
+                                        target.drawingPath?.let { path -> try { File(path).delete() } catch (_: Exception) {} }
+                                        target.imagePaths.forEach { path -> try { File(path).delete() } catch (_: Exception) {} }
                                     }
                                     notes = repository.deletePermanently(notes, noteId)
                                 },
@@ -232,12 +352,8 @@ class MainActivity : ComponentActivity() {
                                     notes.filter { it.isTrashed }.forEach { trashed ->
                                         reminderScheduler.cancel(trashed.id)
                                         voiceManager.deleteAudioFile(trashed.audioPath)
-                                        trashed.drawingPath?.let { path ->
-                                            try { File(path).delete() } catch (_: Exception) {}
-                                        }
-                                        trashed.imagePaths.forEach { path ->
-                                            try { File(path).delete() } catch (_: Exception) {}
-                                        }
+                                        trashed.drawingPath?.let { path -> try { File(path).delete() } catch (_: Exception) {} }
+                                        trashed.imagePaths.forEach { path -> try { File(path).delete() } catch (_: Exception) {} }
                                     }
                                     notes = repository.emptyTrash(notes)
                                 },
@@ -245,6 +361,14 @@ class MainActivity : ComponentActivity() {
                                     val exported = repository.exportNotesAsText(listOf(note), strings.untitledNote)
                                     sharePlainText(
                                         subject = note.title.ifBlank { strings.untitledNote },
+                                        content = exported,
+                                        chooserTitle = strings.shareNote
+                                    )
+                                },
+                                onShareMultipleNotes = { list ->
+                                    val exported = repository.exportNotesAsText(list, strings.untitledNote)
+                                    sharePlainText(
+                                        subject = strings.appTitle,
                                         content = exported,
                                         chooserTitle = strings.shareNote
                                     )
@@ -273,6 +397,10 @@ class MainActivity : ComponentActivity() {
                                     pendingExportNotes = targetNotes
                                     exportHtmlLauncher.launch("notes-export.html")
                                 },
+                                onExportMarkdownZip = { targetNotes ->
+                                    pendingExportNotes = targetNotes
+                                    exportZipLauncher.launch("notes-markdown.zip")
+                                },
                                 onPrintNotes = { targetNotes ->
                                     NoteExporter.printNotes(
                                         context = this,
@@ -288,6 +416,9 @@ class MainActivity : ComponentActivity() {
                                 onRestoreFromFile = {
                                     restoreLauncher.launch(arrayOf("application/json", "text/*"))
                                 },
+                                onOpenCloudSync = {
+                                    isCloudSyncOpen = true
+                                },
                                 onOpenPinSetup = {
                                     isPinSetupOpen = true
                                 },
@@ -297,6 +428,93 @@ class MainActivity : ComponentActivity() {
                                     statusMessage = strings.pinDisabledMessage
                                 }
                             )
+
+                            if (isCloudSyncOpen) {
+                                CloudSyncDialog(
+                                    initialServerUrl = syncServerUrl,
+                                    initialApiKey = syncApiKey,
+                                    initialUserId = syncUserId,
+                                    lastSyncAt = lastSyncAt,
+                                    isSyncing = isSyncing,
+                                    isRtl = isRtl,
+                                    onDismiss = { isCloudSyncOpen = false },
+                                    onSaveConfig = { url, apiKey, userId ->
+                                        prefs.setSyncServerUrl(url)
+                                        prefs.setSyncApiKey(apiKey)
+                                        prefs.setSyncUserId(userId)
+                                        syncServerUrl = prefs.getSyncServerUrl()
+                                        syncApiKey = prefs.getSyncApiKey()
+                                        syncUserId = prefs.getSyncUserId()
+                                        isCloudSyncOpen = false
+                                        statusMessage = if (isRtl) "تنظیمات سرور ذخیره شد." else "Server settings saved."
+                                    },
+                                    onPushToCloud = { url, apiKey, userId ->
+                                        prefs.setSyncServerUrl(url)
+                                        prefs.setSyncApiKey(apiKey)
+                                        prefs.setSyncUserId(userId)
+                                        syncServerUrl = prefs.getSyncServerUrl()
+                                        syncApiKey = prefs.getSyncApiKey()
+                                        syncUserId = prefs.getSyncUserId()
+
+                                        val notesSnapshot = repository.exportNotesAsJson(notes)
+                                        isSyncing = true
+                                        lifecycleScope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                CloudSyncManager.pushNotes(
+                                                    serverUrl = syncServerUrl,
+                                                    apiKey = syncApiKey,
+                                                    userId = syncUserId,
+                                                    notesJson = notesSnapshot
+                                                )
+                                            }
+                                            isSyncing = false
+                                            if (result.success) {
+                                                val now = System.currentTimeMillis()
+                                                prefs.setLastSyncAt(now)
+                                                lastSyncAt = now
+                                                isCloudSyncOpen = false
+                                            }
+                                            statusMessage = result.message
+                                        }
+                                    },
+                                    onPullFromCloud = { url, apiKey, userId ->
+                                        prefs.setSyncServerUrl(url)
+                                        prefs.setSyncApiKey(apiKey)
+                                        prefs.setSyncUserId(userId)
+                                        syncServerUrl = prefs.getSyncServerUrl()
+                                        syncApiKey = prefs.getSyncApiKey()
+                                        syncUserId = prefs.getSyncUserId()
+
+                                        isSyncing = true
+                                        lifecycleScope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                CloudSyncManager.pullNotes(
+                                                    serverUrl = syncServerUrl,
+                                                    apiKey = syncApiKey,
+                                                    userId = syncUserId
+                                                )
+                                            }
+                                            isSyncing = false
+                                            if (result.success && !result.remoteNotesJson.isNullOrBlank()) {
+                                                val merged = repository.importNotesFromJson(notes, result.remoteNotesJson)
+                                                if (merged != null) {
+                                                    notes = merged.first
+                                                    notes.forEach { reminderScheduler.scheduleOrCancel(it) }
+                                                    val now = System.currentTimeMillis()
+                                                    prefs.setLastSyncAt(now)
+                                                    lastSyncAt = now
+                                                    isCloudSyncOpen = false
+                                                    statusMessage = strings.restoreSuccess(merged.second)
+                                                } else {
+                                                    statusMessage = strings.restoreError
+                                                }
+                                            } else {
+                                                statusMessage = result.message
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
