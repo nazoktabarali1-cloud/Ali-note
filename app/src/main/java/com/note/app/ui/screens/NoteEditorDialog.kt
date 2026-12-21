@@ -31,11 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material.icons.outlined.FormatListBulleted
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,6 +95,8 @@ import com.note.app.model.NoteColor
 import com.note.app.model.NoteVersion
 import com.note.app.ui.components.MarkdownText
 import com.note.app.ui.i18n.AppStrings
+import com.note.app.util.QuickNoteUtils
+import com.note.app.util.SmartQuickParser
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -143,6 +149,12 @@ fun NoteEditorDialog(
     var isPreviewMode by remember { mutableStateOf(false) }
     var isFocusMode by remember { mutableStateOf(false) }
 
+    // 4 connected editor tool dialogs
+    var showSearchReplaceDialog by remember { mutableStateOf(false) }
+    var showChecklistImporterDialog by remember { mutableStateOf(false) }
+    var showTextCaseDialog by remember { mutableStateOf(false) }
+    var editorNotice by remember { mutableStateOf<String?>(null) }
+
     val drawingBitmap = remember(drawingPath) {
         drawingPath?.let { path ->
             val file = File(path)
@@ -187,9 +199,9 @@ fun NoteEditorDialog(
     }
 
     val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
-    val wordCount = remember(content) {
-        content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-    }
+    val metrics = remember(content) { QuickNoteUtils.analyzeText(content) }
+    val parsedHints = remember(content) { SmartQuickParser.parse(content) }
+
     val isDark = when (themeMode) {
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
@@ -340,7 +352,8 @@ fun NoteEditorDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { content += "**bold**" }) {
                             Icon(Icons.Outlined.FormatBold, contentDescription = "Bold")
@@ -357,6 +370,57 @@ fun NoteEditorDialog(
                         TextButton(onClick = { content += if (content.isEmpty() || content.endsWith("\n")) "## " else "\n## " }) {
                             Text("H2")
                         }
+                        IconButton(onClick = { showSearchReplaceDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.FindReplace,
+                                contentDescription = if (isRtl) "جستجو و جایگزینی" else "Find & Replace",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { showTextCaseDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.TextFields,
+                                contentDescription = if (isRtl) "تبدیل و مرتب‌سازی متن" else "Text Transformers",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { showChecklistImporterDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Checklist,
+                                contentDescription = if (isRtl) "تبدیل متن به چک‌لیست" else "Import Checklist",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val existingTags = tagsInput
+                                    .split(",", "،")
+                                    .map { it.trim().removePrefix("#") }
+                                    .filter { it.isNotEmpty() }
+                                val mergedTags = (existingTags + parsedHints.hashtags).distinct()
+                                if (parsedHints.hashtags.isNotEmpty()) {
+                                    tagsInput = mergedTags.joinToString(", ")
+                                }
+                                var addedTodos = 0
+                                parsedHints.todoLines.forEach { todo ->
+                                    if (checklist.none { it.text == todo }) {
+                                        checklist.add(ChecklistItem(text = todo))
+                                        addedTodos++
+                                    }
+                                }
+                                editorNotice = if (isRtl) {
+                                    "استخراج هوشمند: ${parsedHints.hashtags.size} برچسب، $addedTodos کار، ${metrics.links.size} لینک، ${parsedHints.emails.size} ایمیل."
+                                } else {
+                                    "Parsed: ${parsedHints.hashtags.size} tag(s), $addedTodos task(s), ${metrics.links.size} link(s), ${parsedHints.emails.size} email(s)."
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = if (isRtl) "استخراج هوشمند هشتگ و کارها" else "Smart Parse",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
 
                     OutlinedTextField(
@@ -369,11 +433,25 @@ fun NoteEditorDialog(
                         minLines = if (isFocusMode) 14 else 5,
                         maxLines = if (isFocusMode) 30 else 12,
                         supportingText = {
-                            Text(strings.wordCountLabel(wordCount))
+                            val infoText = if (isRtl) {
+                                "${metrics.words} کلمه • ${metrics.chars} کاراکتر • ${metrics.lines} خط • ~${metrics.readingMinutes} دقیقه مطالعه"
+                            } else {
+                                "${metrics.words} words • ${metrics.chars} chars • ${metrics.lines} lines • ~${metrics.readingMinutes} min read"
+                            }
+                            Text(infoText)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     )
+
+                    editorNotice?.let { notice ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 } else {
                     Surface(
                         modifier = Modifier
@@ -672,13 +750,20 @@ fun NoteEditorDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Text(
-                        text = strings.checklistLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.checklistLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = { showChecklistImporterDialog = true }) {
+                            Text(if (isRtl) "افزودن گروهی از متن" else "Bulk import")
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -940,6 +1025,42 @@ fun NoteEditorDialog(
                 }
             }
         }
+    }
+
+    if (showSearchReplaceDialog) {
+        SearchReplaceDialog(
+            sourceText = content,
+            isRtl = isRtl,
+            onApply = { updated, count ->
+                content = updated
+                editorNotice = if (isRtl) "$count مورد جایگزین شد." else "Replaced $count occurrence(s)."
+            },
+            onDismiss = { showSearchReplaceDialog = false }
+        )
+    }
+
+    if (showChecklistImporterDialog) {
+        ChecklistImporterDialog(
+            isRtl = isRtl,
+            onImportItems = { items ->
+                checklist.addAll(items)
+                showError = false
+                editorNotice = if (isRtl) "${items.size} مورد به چک‌لیست اضافه شد." else "Added ${items.size} checklist item(s)."
+            },
+            onDismiss = { showChecklistImporterDialog = false }
+        )
+    }
+
+    if (showTextCaseDialog) {
+        TextCaseConverterDialog(
+            sourceText = content,
+            isRtl = isRtl,
+            onApply = { updated ->
+                content = updated
+                editorNotice = if (isRtl) "تغییر متن اعمال شد." else "Text transform applied."
+            },
+            onDismiss = { showTextCaseDialog = false }
+        )
     }
 
     if (showDrawingDialog) {
