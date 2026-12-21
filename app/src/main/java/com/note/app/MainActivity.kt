@@ -1,6 +1,9 @@
 package com.note.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -10,6 +13,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -19,6 +27,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.LayoutDirection
@@ -47,8 +56,27 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        const val CRASH_PREFS = "app_crash_log"
+        const val KEY_LAST_CRASH = "last_crash_trace"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // ثبت خودکار خطای کرش برای نمایش در اجرای بعدی
+        val crashPrefs = getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val trace = throwable.stackTraceToString().take(3500)
+                crashPrefs.edit().putString(KEY_LAST_CRASH, trace).commit()
+            } catch (_: Exception) {
+            }
+            defaultHandler?.uncaughtException(thread, throwable)
+        }
+
         enableEdgeToEdge()
 
         val prefs = PreferencesManager(this)
@@ -57,6 +85,7 @@ class MainActivity : ComponentActivity() {
         val voiceManager = VoiceRecorderManager(this)
 
         setContent {
+            var crashLogText by remember { mutableStateOf(crashPrefs.getString(KEY_LAST_CRASH, null)) }
             var language by remember { mutableStateOf(prefs.getLanguage()) }
             var themeMode by remember { mutableStateOf(prefs.getThemeMode()) }
             var notes by remember { mutableStateOf(repository.loadNotes()) }
@@ -105,22 +134,33 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
+            fun formatError(prefix: String, e: Throwable): String {
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                return "$prefix (${e.javaClass.simpleName}: $detail)"
+            }
+
             fun triggerAutoSyncIfEnabled(currentNotes: List<Note>) {
                 if (!prefs.isAutoSyncEnabled()) return
                 val snapshot = repository.exportNotesAsJson(currentNotes)
                 lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        CloudSyncManager.pushNotes(
-                            serverUrl = prefs.getSyncServerUrl(),
-                            apiKey = prefs.getSyncApiKey(),
-                            userId = prefs.getSyncUserId(),
-                            notesJson = snapshot
-                        )
-                    }
-                    if (result.success) {
-                        val now = System.currentTimeMillis()
-                        prefs.setLastSyncAt(now)
-                        lastSyncAt = now
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            CloudSyncManager.pushNotes(
+                                serverUrl = prefs.getSyncServerUrl(),
+                                apiKey = prefs.getSyncApiKey(),
+                                userId = prefs.getSyncUserId(),
+                                notesJson = snapshot
+                            )
+                        }
+                        if (result.success) {
+                            val now = System.currentTimeMillis()
+                            prefs.setLastSyncAt(now)
+                            lastSyncAt = now
+                        } else {
+                            statusMessage = "Auto-Sync: ${result.message}"
+                        }
+                    } catch (e: Exception) {
+                        statusMessage = formatError("Auto-Sync", e)
                     }
                 }
             }
@@ -142,8 +182,8 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         statusMessage = strings.exportSavedSuccess
-                    } catch (_: Exception) {
-                        statusMessage = strings.exportSavedError
+                    } catch (e: Exception) {
+                        statusMessage = formatError(strings.exportSavedError, e)
                     }
                 }
             }
@@ -163,8 +203,8 @@ class MainActivity : ComponentActivity() {
                             stream.write(html.toByteArray(Charsets.UTF_8))
                         }
                         statusMessage = strings.exportSavedSuccess
-                    } catch (_: Exception) {
-                        statusMessage = strings.exportSavedError
+                    } catch (e: Exception) {
+                        statusMessage = formatError(strings.exportSavedError, e)
                     }
                 }
             }
@@ -183,8 +223,8 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         statusMessage = if (isRtl) "$count فایل Markdown در ZIP ذخیره شد." else "Exported $count Markdown file(s) to ZIP."
-                    } catch (_: Exception) {
-                        statusMessage = strings.exportSavedError
+                    } catch (e: Exception) {
+                        statusMessage = formatError(strings.exportSavedError, e)
                     }
                 }
             }
@@ -199,8 +239,8 @@ class MainActivity : ComponentActivity() {
                             stream.write(json.toByteArray(Charsets.UTF_8))
                         }
                         statusMessage = strings.backupSavedSuccess
-                    } catch (_: Exception) {
-                        statusMessage = strings.backupSavedError
+                    } catch (e: Exception) {
+                        statusMessage = formatError(strings.backupSavedError, e)
                     }
                 }
             }
@@ -221,14 +261,55 @@ class MainActivity : ComponentActivity() {
                         } else {
                             statusMessage = strings.restoreError
                         }
-                    } catch (_: Exception) {
-                        statusMessage = strings.restoreError
+                    } catch (e: Exception) {
+                        statusMessage = formatError(strings.restoreError, e)
                     }
                 }
             }
 
             NoteTheme(themeMode = themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                    // پنجره نمایش خطای کرش قبلی
+                    if (!crashLogText.isNullOrBlank()) {
+                        val trace = crashLogText.orEmpty()
+                        AlertDialog(
+                            onDismissRequest = {
+                                crashPrefs.edit().remove(KEY_LAST_CRASH).apply()
+                                crashLogText = null
+                            },
+                            title = { Text(if (isRtl) "خطای ثبت‌شده برنامه" else "App Error Log") },
+                            text = {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = trace,
+                                        modifier = Modifier.verticalScroll(rememberScrollState())
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("ali_note_error", trace))
+                                        statusMessage = if (isRtl) "متن خطا کپی شد." else "Error log copied."
+                                    }
+                                ) {
+                                    Text(if (isRtl) "کپی خطا" else "Copy")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        crashPrefs.edit().remove(KEY_LAST_CRASH).apply()
+                                        crashLogText = null
+                                    }
+                                ) {
+                                    Text(if (isRtl) "بستن و پاک کردن" else "Dismiss")
+                                }
+                            }
+                        )
+                    }
+
                     when {
                         !isUnlocked -> {
                             PinLockScreen(
@@ -459,22 +540,27 @@ class MainActivity : ComponentActivity() {
                                         val notesSnapshot = repository.exportNotesAsJson(notes)
                                         isSyncing = true
                                         lifecycleScope.launch {
-                                            val result = withContext(Dispatchers.IO) {
-                                                CloudSyncManager.pushNotes(
-                                                    serverUrl = syncServerUrl,
-                                                    apiKey = syncApiKey,
-                                                    userId = syncUserId,
-                                                    notesJson = notesSnapshot
-                                                )
+                                            try {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    CloudSyncManager.pushNotes(
+                                                        serverUrl = syncServerUrl,
+                                                        apiKey = syncApiKey,
+                                                        userId = syncUserId,
+                                                        notesJson = notesSnapshot
+                                                    )
+                                                }
+                                                isSyncing = false
+                                                if (result.success) {
+                                                    val now = System.currentTimeMillis()
+                                                    prefs.setLastSyncAt(now)
+                                                    lastSyncAt = now
+                                                    isCloudSyncOpen = false
+                                                }
+                                                statusMessage = result.message
+                                            } catch (e: Exception) {
+                                                isSyncing = false
+                                                statusMessage = formatError("Push Error", e)
                                             }
-                                            isSyncing = false
-                                            if (result.success) {
-                                                val now = System.currentTimeMillis()
-                                                prefs.setLastSyncAt(now)
-                                                lastSyncAt = now
-                                                isCloudSyncOpen = false
-                                            }
-                                            statusMessage = result.message
                                         }
                                     },
                                     onPullFromCloud = { url, apiKey, userId ->
@@ -487,29 +573,34 @@ class MainActivity : ComponentActivity() {
 
                                         isSyncing = true
                                         lifecycleScope.launch {
-                                            val result = withContext(Dispatchers.IO) {
-                                                CloudSyncManager.pullNotes(
-                                                    serverUrl = syncServerUrl,
-                                                    apiKey = syncApiKey,
-                                                    userId = syncUserId
-                                                )
-                                            }
-                                            isSyncing = false
-                                            if (result.success && !result.remoteNotesJson.isNullOrBlank()) {
-                                                val merged = repository.importNotesFromJson(notes, result.remoteNotesJson)
-                                                if (merged != null) {
-                                                    notes = merged.first
-                                                    notes.forEach { reminderScheduler.scheduleOrCancel(it) }
-                                                    val now = System.currentTimeMillis()
-                                                    prefs.setLastSyncAt(now)
-                                                    lastSyncAt = now
-                                                    isCloudSyncOpen = false
-                                                    statusMessage = strings.restoreSuccess(merged.second)
-                                                } else {
-                                                    statusMessage = strings.restoreError
+                                            try {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    CloudSyncManager.pullNotes(
+                                                        serverUrl = syncServerUrl,
+                                                        apiKey = syncApiKey,
+                                                        userId = syncUserId
+                                                    )
                                                 }
-                                            } else {
-                                                statusMessage = result.message
+                                                isSyncing = false
+                                                if (result.success && !result.remoteNotesJson.isNullOrBlank()) {
+                                                    val merged = repository.importNotesFromJson(notes, result.remoteNotesJson)
+                                                    if (merged != null) {
+                                                        notes = merged.first
+                                                        notes.forEach { reminderScheduler.scheduleOrCancel(it) }
+                                                        val now = System.currentTimeMillis()
+                                                        prefs.setLastSyncAt(now)
+                                                        lastSyncAt = now
+                                                        isCloudSyncOpen = false
+                                                        statusMessage = strings.restoreSuccess(merged.second)
+                                                    } else {
+                                                        statusMessage = strings.restoreError
+                                                    }
+                                                } else {
+                                                    statusMessage = result.message
+                                                }
+                                            } catch (e: Exception) {
+                                                isSyncing = false
+                                                statusMessage = formatError("Pull Error", e)
                                             }
                                         }
                                     }
