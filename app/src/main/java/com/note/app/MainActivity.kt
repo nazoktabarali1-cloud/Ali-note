@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity() {
             var syncServerUrl by remember { mutableStateOf(prefs.getSyncServerUrl()) }
             var syncApiKey by remember { mutableStateOf(prefs.getSyncApiKey()) }
             var syncUserId by remember { mutableStateOf(prefs.getSyncUserId()) }
+            var autoSyncEnabled by remember { mutableStateOf(prefs.isAutoSyncEnabled()) }
             var lastSyncAt by remember { mutableLongStateOf(prefs.getLastSyncAt()) }
 
             var isGridView by remember { mutableStateOf(prefs.isGridView()) }
@@ -161,6 +163,24 @@ class MainActivity : ComponentActivity() {
                         }
                     } catch (e: Exception) {
                         statusMessage = formatError("Auto-Sync", e)
+                    }
+                }
+            }
+
+            // دریافت متن و لینک اشتراک‌گذاری‌شده از برنامه‌های دیگر (ACTION_SEND)
+            LaunchedEffect(Unit) {
+                if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                    val sharedTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                    if (sharedText.isNotEmpty() || sharedTitle.isNotEmpty()) {
+                        val incoming = Note(
+                            title = sharedTitle.ifBlank { if (isRtl) "متن اشتراک‌گذاری‌شده" else "Shared Note" },
+                            content = sharedText
+                        )
+                        notes = repository.upsertNote(notes, incoming)
+                        triggerAutoSyncIfEnabled(notes)
+                        statusMessage = if (isRtl) "متن در یادداشت جدید ذخیره شد." else "Shared text saved as a new note."
+                        intent.action = null
                     }
                 }
             }
@@ -269,7 +289,6 @@ class MainActivity : ComponentActivity() {
 
             NoteTheme(themeMode = themeMode) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-                    // پنجره نمایش خطای کرش قبلی
                     if (!crashLogText.isNullOrBlank()) {
                         val trace = crashLogText.orEmpty()
                         AlertDialog(
@@ -515,10 +534,15 @@ class MainActivity : ComponentActivity() {
                                     initialServerUrl = syncServerUrl,
                                     initialApiKey = syncApiKey,
                                     initialUserId = syncUserId,
+                                    initialAutoSync = autoSyncEnabled,
                                     lastSyncAt = lastSyncAt,
                                     isSyncing = isSyncing,
                                     isRtl = isRtl,
                                     onDismiss = { isCloudSyncOpen = false },
+                                    onAutoSyncChange = { enabled ->
+                                        autoSyncEnabled = enabled
+                                        prefs.setAutoSyncEnabled(enabled)
+                                    },
                                     onSaveConfig = { url, apiKey, userId ->
                                         prefs.setSyncServerUrl(url)
                                         prefs.setSyncApiKey(apiKey)
