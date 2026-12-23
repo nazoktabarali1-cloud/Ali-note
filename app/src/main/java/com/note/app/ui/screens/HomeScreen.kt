@@ -1,9 +1,6 @@
 package com.note.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import com.note.app.export.ShareCardHelper
-import com.note.app.ui.components.SheetActionItem
-import com.note.app.ui.components.ToolsBottomSheet
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -64,7 +61,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -102,7 +98,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.note.app.data.AppThemeMode
-import com.note.app.export.ShareAsImageGenerator
+import com.note.app.export.ShareCardHelper
 import com.note.app.model.Note
 import com.note.app.model.NoteCategory
 import com.note.app.model.NoteColor
@@ -113,6 +109,8 @@ import com.note.app.ui.components.BulkSelectionBar
 import com.note.app.ui.components.GlassButton
 import com.note.app.ui.components.GlassFloatingButton
 import com.note.app.ui.components.GlassIconButton
+import com.note.app.ui.components.SheetActionItem
+import com.note.app.ui.components.ToolsBottomSheet
 import com.note.app.ui.i18n.AppStrings
 import com.note.app.util.QuickNoteUtils
 import kotlinx.coroutines.launch
@@ -377,150 +375,12 @@ fun HomeScreen(
                             )
                         }
 
-                        Box {
-                            GlassIconButton(onClick = { isToolsMenuOpen = true }, size = 36.dp) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MoreVert,
-                                    contentDescription = strings.exportAll,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = isToolsMenuOpen,
-                                onDismissRequest = { isToolsMenuOpen = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "همگام‌سازی ابری (Render)" else "Cloud Sync (Render)") },
-                                    onClick = { isToolsMenuOpen = false; onOpenCloudSync() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "آمار یادداشت‌ها" else "Statistics") },
-                                    onClick = { isToolsMenuOpen = false; showStatsDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "گالری قالب‌ها" else "Templates Gallery") },
-                                    onClick = { isToolsMenuOpen = false; showTemplatesDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "نمای برد کانبان" else "Kanban Board") },
-                                    onClick = { isToolsMenuOpen = false; showKanbanDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "چرک‌نویس سریع" else "Quick Scratchpad") },
-                                    onClick = { isToolsMenuOpen = false; showScratchpadDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "تایمر تمرکز (Pomodoro)" else "Pomodoro Timer") },
-                                    onClick = { isToolsMenuOpen = false; showPomodoroDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "گنجینه لینک‌ها" else "Links Vault") },
-                                    onClick = { isToolsMenuOpen = false; showLinkVaultDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "شمارش معکوس یادآورها" else "Upcoming Reminders") },
-                                    onClick = { isToolsMenuOpen = false; showCountdownDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "مدیریت برچسب‌ها" else "Tag Manager") },
-                                    onClick = { isToolsMenuOpen = false; showTagManagerDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "تشخیص یادداشت تکراری" else "Duplicate Detector") },
-                                    onClick = { isToolsMenuOpen = false; showDuplicateDetectorDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "مرور تصادفی یادداشت" else "Random Note") },
-                                    onClick = { isToolsMenuOpen = false; showRandomNoteDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "تولیدکننده رمز قوی" else "Password Generator") },
-                                    onClick = { isToolsMenuOpen = false; showPasswordGenDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "اندازه فونت" else "Font Size") },
-                                    onClick = { isToolsMenuOpen = false; showFontScaleDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "قفل خودکار برنامه" else "Auto-Lock Timeout") },
-                                    onClick = { isToolsMenuOpen = false; showAutoLockDialog = true }
-                                )
-                                HorizontalDivider()
-                                if (activeSection == NoteSection.TRASH && sectionNotes.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        text = { Text(strings.emptyTrash, color = MaterialTheme.colorScheme.error) },
-                                        onClick = { isToolsMenuOpen = false; showEmptyTrashConfirm = true }
-                                    )
-                                    HorizontalDivider()
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(strings.exportAsPdf) },
-                                    onClick = {
-                                        isToolsMenuOpen = false
-                                        if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportPdf(filteredNotes)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(strings.exportAsHtml) },
-                                    onClick = {
-                                        isToolsMenuOpen = false
-                                        if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportHtml(filteredNotes)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isRtl) "خروجی ZIP (Markdown)" else "Export ZIP (Markdown)") },
-                                    onClick = {
-                                        isToolsMenuOpen = false
-                                        if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportMarkdownZip(filteredNotes)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(strings.printNotes) },
-                                    onClick = {
-                                        isToolsMenuOpen = false
-                                        if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onPrintNotes(filteredNotes)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(strings.exportAsText) },
-                                    onClick = {
-                                        isToolsMenuOpen = false
-                                        if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportAllText(filteredNotes)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(strings.exportAsJson) },
-                                    onClick = {
-                                        isToolsMenuOpen = false
-                                        if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportAllJson(filteredNotes)
-                                    }
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(strings.backupToFile) },
-                                    onClick = { isToolsMenuOpen = false; onBackupToFile() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(strings.restoreFromFile) },
-                                    onClick = { isToolsMenuOpen = false; onRestoreFromFile() }
-                                )
-                                HorizontalDivider()
-                                if (isPinEnabled) {
-                                    DropdownMenuItem(
-                                        text = { Text(strings.changePin) },
-                                        onClick = { isToolsMenuOpen = false; onOpenPinSetup() }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(strings.disablePin) },
-                                        onClick = { isToolsMenuOpen = false; onDisablePin() }
-                                    )
-                                } else {
-                                    DropdownMenuItem(
-                                        text = { Text(strings.enablePin) },
-                                        onClick = { isToolsMenuOpen = false; onOpenPinSetup() }
-                                    )
-                                }
-                            }
+                        GlassIconButton(onClick = { isToolsMenuOpen = true }, size = 36.dp) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = strings.exportAll,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 },
@@ -704,11 +564,14 @@ fun HomeScreen(
                             onReadModeClick = { readingModeNote = note },
                             onPlayAudioClick = { note.audioPath?.let { audioPlayerPath = it } },
                             onShareImageClick = {
-                                val file = ShareAsImageGenerator.renderNoteCardToPng(context, note, strings.untitledNote, isDark)
-                                showToast(
-                                    if (file != null) (if (isRtl) "تصویر کارت ساخته شد: ${file.name}" else "Card saved: ${file.name}")
-                                    else (if (isRtl) "خطا در ساخت تصویر" else "Image render failed")
+                                val ok = ShareCardHelper.shareNoteAsImage(
+                                    context = context,
+                                    note = note,
+                                    untitledLabel = strings.untitledNote,
+                                    isDark = isDark,
+                                    chooserTitle = strings.shareNote
                                 )
+                                if (!ok) showToast(if (isRtl) "خطا در ساخت یا اشتراک‌گذاری تصویر" else "Image share failed")
                             },
                             onToggleChecklistItem = { itemId -> onToggleChecklistItem(note.id, itemId) },
                             onArchiveClick = { onArchiveNote(note.id, !note.isArchived) },
@@ -757,11 +620,14 @@ fun HomeScreen(
                             onReadModeClick = { readingModeNote = note },
                             onPlayAudioClick = { note.audioPath?.let { audioPlayerPath = it } },
                             onShareImageClick = {
-                                val file = ShareAsImageGenerator.renderNoteCardToPng(context, note, strings.untitledNote, isDark)
-                                showToast(
-                                    if (file != null) (if (isRtl) "تصویر کارت ساخته شد: ${file.name}" else "Card saved: ${file.name}")
-                                    else (if (isRtl) "خطا در ساخت تصویر" else "Image render failed")
+                                val ok = ShareCardHelper.shareNoteAsImage(
+                                    context = context,
+                                    note = note,
+                                    untitledLabel = strings.untitledNote,
+                                    isDark = isDark,
+                                    chooserTitle = strings.shareNote
                                 )
+                                if (!ok) showToast(if (isRtl) "خطا در ساخت یا اشتراک‌گذاری تصویر" else "Image share failed")
                             },
                             onToggleChecklistItem = { itemId -> onToggleChecklistItem(note.id, itemId) },
                             onArchiveClick = { onArchiveNote(note.id, !note.isArchived) },
@@ -776,6 +642,56 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (isToolsMenuOpen) {
+        val toolItems = listOf(
+            SheetActionItem(if (isRtl) "همگام‌سازی ابری" else "Cloud Sync") { onOpenCloudSync() },
+            SheetActionItem(if (isRtl) "آمار یادداشت‌ها" else "Statistics") { showStatsDialog = true },
+            SheetActionItem(if (isRtl) "گالری قالب‌ها" else "Templates") { showTemplatesDialog = true },
+            SheetActionItem(if (isRtl) "نمای برد کانبان" else "Kanban Board") { showKanbanDialog = true },
+            SheetActionItem(if (isRtl) "چرک‌نویس سریع" else "Scratchpad") { showScratchpadDialog = true },
+            SheetActionItem(if (isRtl) "تایمر پومودورو" else "Pomodoro") { showPomodoroDialog = true },
+            SheetActionItem(if (isRtl) "گنجینه لینک‌ها" else "Links Vault") { showLinkVaultDialog = true },
+            SheetActionItem(if (isRtl) "شمارش معکوس" else "Reminders") { showCountdownDialog = true },
+            SheetActionItem(if (isRtl) "مدیریت برچسب‌ها" else "Tag Manager") { showTagManagerDialog = true },
+            SheetActionItem(if (isRtl) "تشخیص تکراری" else "Duplicates") { showDuplicateDetectorDialog = true },
+            SheetActionItem(if (isRtl) "مرور تصادفی" else "Random Note") { showRandomNoteDialog = true },
+            SheetActionItem(if (isRtl) "تولیدکننده رمز" else "Password Gen") { showPasswordGenDialog = true }
+        )
+
+        val exportItems = buildList {
+            if (activeSection == NoteSection.TRASH && sectionNotes.isNotEmpty()) {
+                add(SheetActionItem(strings.emptyTrash, isDestructive = true) { showEmptyTrashConfirm = true })
+            }
+            add(SheetActionItem(strings.exportAsPdf) { if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportPdf(filteredNotes) })
+            add(SheetActionItem(strings.exportAsHtml) { if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportHtml(filteredNotes) })
+            add(SheetActionItem(if (isRtl) "خروجی ZIP (MD)" else "Export ZIP (MD)") { if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportMarkdownZip(filteredNotes) })
+            add(SheetActionItem(strings.printNotes) { if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onPrintNotes(filteredNotes) })
+            add(SheetActionItem(strings.exportAsText) { if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportAllText(filteredNotes) })
+            add(SheetActionItem(strings.exportAsJson) { if (filteredNotes.isEmpty()) showToast(strings.noNotesToExport) else onExportAllJson(filteredNotes) })
+            add(SheetActionItem(strings.backupToFile) { onBackupToFile() })
+            add(SheetActionItem(strings.restoreFromFile) { onRestoreFromFile() })
+        }
+
+        val settingsItems = buildList {
+            add(SheetActionItem(if (isRtl) "اندازه فونت" else "Font Size") { showFontScaleDialog = true })
+            add(SheetActionItem(if (isRtl) "قفل خودکار" else "Auto-Lock") { showAutoLockDialog = true })
+            if (isPinEnabled) {
+                add(SheetActionItem(strings.changePin) { onOpenPinSetup() })
+                add(SheetActionItem(strings.disablePin, isDestructive = true) { onDisablePin() })
+            } else {
+                add(SheetActionItem(strings.enablePin) { onOpenPinSetup() })
+            }
+        }
+
+        ToolsBottomSheet(
+            isRtl = isRtl,
+            toolItems = toolItems,
+            exportItems = exportItems,
+            settingsItems = settingsItems,
+            onDismiss = { isToolsMenuOpen = false }
+        )
     }
 
     if (isEditorOpen) {
@@ -1173,7 +1089,7 @@ private fun NoteCard(
                                 onClick = { showCardMenu = false; onDuplicateClick() }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (isRtl) "ساخت کارت تصویری (PNG)" else "Render Card Image") },
+                                text = { Text(if (isRtl) "اشتراک‌گذاری به عنوان تصویر (PNG)" else "Share as Image (PNG)") },
                                 onClick = { showCardMenu = false; onShareImageClick() }
                             )
                             DropdownMenuItem(
