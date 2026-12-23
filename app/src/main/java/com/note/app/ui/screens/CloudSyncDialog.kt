@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,10 +48,12 @@ fun CloudSyncDialog(
     initialServerUrl: String,
     initialApiKey: String,
     initialUserId: String,
+    initialAutoSync: Boolean,
     lastSyncAt: Long,
     isSyncing: Boolean,
     isRtl: Boolean,
     onDismiss: () -> Unit,
+    onAutoSyncChange: (Boolean) -> Unit,
     onSaveConfig: (serverUrl: String, apiKey: String, userId: String) -> Unit,
     onPushToCloud: (serverUrl: String, apiKey: String, userId: String) -> Unit,
     onPullFromCloud: (serverUrl: String, apiKey: String, userId: String) -> Unit
@@ -58,6 +61,7 @@ fun CloudSyncDialog(
     var serverUrl by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
     var apiKey by remember(initialApiKey) { mutableStateOf(initialApiKey) }
     var userId by remember(initialUserId) { mutableStateOf(initialUserId) }
+    var autoSyncEnabled by remember(initialAutoSync) { mutableStateOf(initialAutoSync) }
 
     val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
     val lastSyncText = remember(lastSyncAt, isRtl) {
@@ -125,6 +129,47 @@ fun CloudSyncDialog(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                // کلید همگام‌سازی خودکار
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isRtl) "همگام‌سازی خودکار" else "Auto-Sync",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isRtl) {
+                                    "آپلود خودکار بعد از هر ذخیره یادداشت"
+                                } else {
+                                    "Upload automatically after saving a note"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoSyncEnabled,
+                            enabled = !isSyncing,
+                            onCheckedChange = { checked ->
+                                autoSyncEnabled = checked
+                                onAutoSyncChange(checked)
+                            }
+                        )
+                    }
                 }
 
                 Row(
