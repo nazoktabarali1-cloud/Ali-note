@@ -120,6 +120,18 @@ fun NoteEditorDialog(
 
     var title by remember(initialNote) { mutableStateOf(initialNote?.title ?: "") }
     var content by remember(initialNote) { mutableStateOf(initialNote?.content ?: "") }
+    val undoStack = remember(initialNote) { mutableStateListOf<String>() }
+    val redoStack = remember(initialNote) { mutableStateListOf<String>() }
+
+    fun updateContentWithHistory(newText: String) {
+        if (newText != content) {
+            undoStack.add(content)
+            if (undoStack.size > 30) undoStack.removeAt(0)
+            redoStack.clear()
+            content = newText
+        }
+    }
+
     var tagsInput by remember(initialNote) { mutableStateOf(initialNote?.tags?.joinToString(", ") ?: "") }
     var category by remember(initialNote) { mutableStateOf(initialNote?.category ?: NoteCategory.GENERAL) }
     var selectedColor by remember(initialNote) { mutableStateOf(initialNote?.color ?: NoteColor.DEFAULT) }
@@ -149,7 +161,6 @@ fun NoteEditorDialog(
     var isPreviewMode by remember { mutableStateOf(false) }
     var isFocusMode by remember { mutableStateOf(false) }
 
-    // 4 connected editor tool dialogs
     var showSearchReplaceDialog by remember { mutableStateOf(false) }
     var showChecklistImporterDialog by remember { mutableStateOf(false) }
     var showTextCaseDialog by remember { mutableStateOf(false) }
@@ -289,7 +300,7 @@ fun NoteEditorDialog(
                             selected = false,
                             onClick = {
                                 title = strings.templateMeeting
-                                content = "## ${strings.templateMeeting}\n- تاریخ و ساعت:\n- شرکت‌کنندگان:\n- موضوعات:\n- تصمیمات:"
+                                updateContentWithHistory("## ${strings.templateMeeting}\n- تاریخ و ساعت:\n- شرکت‌کنندگان:\n- موضوعات:\n- تصمیمات:")
                                 category = NoteCategory.WORK
                                 tagsInput = "جلسه, کار"
                             },
@@ -299,7 +310,7 @@ fun NoteEditorDialog(
                             selected = false,
                             onClick = {
                                 title = strings.templateProject
-                                content = "## ${strings.templateProject}\n- هدف:\n- مراحل اجرا:\n- مهلت تحویل:"
+                                updateContentWithHistory("## ${strings.templateProject}\n- هدف:\n- مراحل اجرا:\n- مهلت تحویل:")
                                 category = NoteCategory.WORK
                                 tagsInput = "پروژه"
                             },
@@ -322,7 +333,7 @@ fun NoteEditorDialog(
                             selected = false,
                             onClick = {
                                 title = strings.templateDaily
-                                content = "## ${strings.templateDaily}\n- ۳ اولویت امروز:\n- یادداشت مهم:\n- جمع‌بندی شب:"
+                                updateContentWithHistory("## ${strings.templateDaily}\n- ۳ اولویت امروز:\n- یادداشت مهم:\n- جمع‌بندی شب:")
                                 category = NoteCategory.PERSONAL
                                 tagsInput = "روزانه"
                             },
@@ -355,19 +366,45 @@ fun NoteEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { content += "**bold**" }) {
+                        TextButton(
+                            enabled = undoStack.isNotEmpty(),
+                            onClick = {
+                                redoStack.add(content)
+                                content = undoStack.removeAt(undoStack.lastIndex)
+                            }
+                        ) { Text(if (isRtl) "برگشت" else "Undo") }
+
+                        TextButton(
+                            enabled = redoStack.isNotEmpty(),
+                            onClick = {
+                                undoStack.add(content)
+                                content = redoStack.removeAt(redoStack.lastIndex)
+                            }
+                        ) { Text(if (isRtl) "تکرار" else "Redo") }
+
+                        IconButton(onClick = { updateContentWithHistory(content + "**bold**") }) {
                             Icon(Icons.Outlined.FormatBold, contentDescription = "Bold")
                         }
-                        IconButton(onClick = { content += "*italic*" }) {
+                        IconButton(onClick = { updateContentWithHistory(content + "*italic*") }) {
                             Icon(Icons.Outlined.FormatItalic, contentDescription = "Italic")
                         }
-                        IconButton(onClick = { content += if (content.isEmpty() || content.endsWith("\n")) "- " else "\n- " }) {
+                        IconButton(
+                            onClick = {
+                                val prefix = if (content.isEmpty() || content.endsWith("\n")) "- " else "\n- "
+                                updateContentWithHistory(content + prefix)
+                            }
+                        ) {
                             Icon(Icons.Outlined.FormatListBulleted, contentDescription = "List")
                         }
-                        IconButton(onClick = { content += "\n```\ncode\n```\n" }) {
+                        IconButton(onClick = { updateContentWithHistory(content + "\n```\ncode\n```\n") }) {
                             Icon(Icons.Outlined.Code, contentDescription = "Code block")
                         }
-                        TextButton(onClick = { content += if (content.isEmpty() || content.endsWith("\n")) "## " else "\n## " }) {
+                        TextButton(
+                            onClick = {
+                                val prefix = if (content.isEmpty() || content.endsWith("\n")) "## " else "\n## "
+                                updateContentWithHistory(content + prefix)
+                            }
+                        ) {
                             Text("H2")
                         }
                         IconButton(onClick = { showSearchReplaceDialog = true }) {
@@ -426,7 +463,7 @@ fun NoteEditorDialog(
                     OutlinedTextField(
                         value = content,
                         onValueChange = {
-                            content = it
+                            updateContentWithHistory(it)
                             if (showError) showError = false
                         },
                         label = { Text(strings.contentHint) },
@@ -1032,7 +1069,7 @@ fun NoteEditorDialog(
             sourceText = content,
             isRtl = isRtl,
             onApply = { updated, count ->
-                content = updated
+                updateContentWithHistory(updated)
                 editorNotice = if (isRtl) "$count مورد جایگزین شد." else "Replaced $count occurrence(s)."
             },
             onDismiss = { showSearchReplaceDialog = false }
@@ -1056,7 +1093,7 @@ fun NoteEditorDialog(
             sourceText = content,
             isRtl = isRtl,
             onApply = { updated ->
-                content = updated
+                updateContentWithHistory(updated)
                 editorNotice = if (isRtl) "تغییر متن اعمال شد." else "Text transform applied."
             },
             onDismiss = { showTextCaseDialog = false }
