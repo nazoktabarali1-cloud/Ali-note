@@ -1,6 +1,9 @@
 package com.note.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import com.note.app.export.ShareCardHelper
+import com.note.app.ui.components.SheetActionItem
+import com.note.app.ui.components.ToolsBottomSheet
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
