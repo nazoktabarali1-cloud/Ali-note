@@ -128,7 +128,7 @@ fun NoteEditorDialog(
         val text = initialNote?.content ?: ""
         mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))
     }
-    val content: String get() = contentValue.text
+    val content = contentValue.text
 
     val undoStack = remember(initialNote) { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember(initialNote) { mutableStateListOf<TextFieldValue>() }
