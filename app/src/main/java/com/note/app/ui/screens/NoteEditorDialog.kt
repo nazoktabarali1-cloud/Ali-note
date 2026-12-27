@@ -1,6 +1,7 @@
 package com.note.app.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Visibility
@@ -79,6 +81,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -97,6 +101,7 @@ import com.note.app.ui.components.MarkdownText
 import com.note.app.ui.i18n.AppStrings
 import com.note.app.util.QuickNoteUtils
 import com.note.app.util.SmartQuickParser
+import com.note.app.util.SpeechToTextHelper
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -119,17 +124,49 @@ fun NoteEditorDialog(
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     var title by remember(initialNote) { mutableStateOf(initialNote?.title ?: "") }
-    var content by remember(initialNote) { mutableStateOf(initialNote?.content ?: "") }
-    val undoStack = remember(initialNote) { mutableStateListOf<String>() }
-    val redoStack = remember(initialNote) { mutableStateListOf<String>() }
+    var contentValue by remember(initialNote) {
+        val text = initialNote?.content ?: ""
+        mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))
+    }
+    val content: String get() = contentValue.text
 
-    fun updateContentWithHistory(newText: String) {
-        if (newText != content) {
-            undoStack.add(content)
+    val undoStack = remember(initialNote) { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember(initialNote) { mutableStateListOf<TextFieldValue>() }
+
+    fun updateContentValue(newValue: TextFieldValue) {
+        if (newValue.text != contentValue.text) {
+            undoStack.add(contentValue)
             if (undoStack.size > 30) undoStack.removeAt(0)
             redoStack.clear()
-            content = newText
         }
+        contentValue = newValue
+    }
+
+    fun updateContentText(newText: String) {
+        updateContentValue(TextFieldValue(text = newText, selection = TextRange(newText.length)))
+    }
+
+    fun wrapSelection(prefix: String, suffix: String = prefix, placeholder: String = "text") {
+        val raw = contentValue.text
+        val sel = contentValue.selection
+        val start = sel.min.coerceIn(0, raw.length)
+        val end = sel.max.coerceIn(0, raw.length)
+        val selected = if (start < end) raw.substring(start, end) else placeholder
+        val replacement = "$prefix$selected$suffix"
+        val updated = raw.substring(0, start) + replacement + raw.substring(end)
+        val newStart = start + prefix.length
+        val newEnd = newStart + selected.length
+        updateContentValue(TextFieldValue(text = updated, selection = TextRange(newStart, newEnd)))
+    }
+
+    fun insertAtCursor(snippet: String) {
+        val raw = contentValue.text
+        val sel = contentValue.selection
+        val start = sel.min.coerceIn(0, raw.length)
+        val end = sel.max.coerceIn(0, raw.length)
+        val updated = raw.substring(0, start) + snippet + raw.substring(end)
+        val cursor = start + snippet.length
+        updateContentValue(TextFieldValue(text = updated, selection = TextRange(cursor)))
     }
 
     var tagsInput by remember(initialNote) { mutableStateOf(initialNote?.tags?.joinToString(", ") ?: "") }
@@ -165,6 +202,20 @@ fun NoteEditorDialog(
     var showChecklistImporterDialog by remember { mutableStateOf(false) }
     var showTextCaseDialog by remember { mutableStateOf(false) }
     var editorNotice by remember { mutableStateOf<String?>(null) }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = SpeechToTextHelper.extractText(result.data)
+            if (!spoken.isNullOrBlank()) {
+                val spacer = if (contentValue.text.isEmpty() || contentValue.text.endsWith(" ") || contentValue.text.endsWith("\n")) "" else " "
+                insertAtCursor(spacer + spoken)
+                showError = false
+                editorNotice = if (isRtl) "گفتار به متن تبدیل شد." else "Speech inserted."
+            }
+        }
+    }
 
     val drawingBitmap = remember(drawingPath) {
         drawingPath?.let { path ->
@@ -300,7 +351,7 @@ fun NoteEditorDialog(
                             selected = false,
                             onClick = {
                                 title = strings.templateMeeting
-                                updateContentWithHistory("## ${strings.templateMeeting}\n- تاریخ و ساعت:\n- شرکت‌کنندگان:\n- موضوعات:\n- تصمیمات:")
+                                updateContentText("## ${strings.templateMeeting}\n- تاریخ و ساعت:\n- شرکت‌کنندگان:\n- موضوعات:\n- تصمیمات:")
                                 category = NoteCategory.WORK
                                 tagsInput = "جلسه, کار"
                             },
@@ -310,7 +361,7 @@ fun NoteEditorDialog(
                             selected = false,
                             onClick = {
                                 title = strings.templateProject
-                                updateContentWithHistory("## ${strings.templateProject}\n- هدف:\n- مراحل اجرا:\n- مهلت تحویل:")
+                                updateContentText("## ${strings.templateProject}\n- هدف:\n- مراحل اجرا:\n- مهلت تحویل:")
                                 category = NoteCategory.WORK
                                 tagsInput = "پروژه"
                             },
@@ -333,7 +384,7 @@ fun NoteEditorDialog(
                             selected = false,
                             onClick = {
                                 title = strings.templateDaily
-                                updateContentWithHistory("## ${strings.templateDaily}\n- ۳ اولویت امروز:\n- یادداشت مهم:\n- جمع‌بندی شب:")
+                                updateContentText("## ${strings.templateDaily}\n- ۳ اولویت امروز:\n- یادداشت مهم:\n- جمع‌بندی شب:")
                                 category = NoteCategory.PERSONAL
                                 tagsInput = "روزانه"
                             },
@@ -369,40 +420,64 @@ fun NoteEditorDialog(
                         TextButton(
                             enabled = undoStack.isNotEmpty(),
                             onClick = {
-                                redoStack.add(content)
-                                content = undoStack.removeAt(undoStack.lastIndex)
+                                redoStack.add(contentValue)
+                                contentValue = undoStack.removeAt(undoStack.lastIndex)
                             }
                         ) { Text(if (isRtl) "برگشت" else "Undo") }
 
                         TextButton(
                             enabled = redoStack.isNotEmpty(),
                             onClick = {
-                                undoStack.add(content)
-                                content = redoStack.removeAt(redoStack.lastIndex)
+                                undoStack.add(contentValue)
+                                contentValue = redoStack.removeAt(redoStack.lastIndex)
                             }
                         ) { Text(if (isRtl) "تکرار" else "Redo") }
 
-                        IconButton(onClick = { updateContentWithHistory(content + "**bold**") }) {
+                        IconButton(
+                            onClick = {
+                                try {
+                                    speechLauncher.launch(SpeechToTextHelper.buildIntent(isRtl))
+                                } catch (_: Exception) {
+                                    editorNotice = if (isRtl) {
+                                        "سرویس تبدیل گفتار به متن روی این گوشی فعال نیست."
+                                    } else {
+                                        "Speech recognition is not available on this device."
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RecordVoiceOver,
+                                contentDescription = if (isRtl) "تبدیل صدا به متن" else "Voice to Text",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        IconButton(onClick = { wrapSelection("**", "**", "bold") }) {
                             Icon(Icons.Outlined.FormatBold, contentDescription = "Bold")
                         }
-                        IconButton(onClick = { updateContentWithHistory(content + "*italic*") }) {
+                        IconButton(onClick = { wrapSelection("*", "*", "italic") }) {
                             Icon(Icons.Outlined.FormatItalic, contentDescription = "Italic")
                         }
                         IconButton(
                             onClick = {
-                                val prefix = if (content.isEmpty() || content.endsWith("\n")) "- " else "\n- "
-                                updateContentWithHistory(content + prefix)
+                                val raw = contentValue.text
+                                val pos = contentValue.selection.min.coerceIn(0, raw.length)
+                                val prefix = if (pos == 0 || raw[pos - 1] == '\n') "- " else "\n- "
+                                insertAtCursor(prefix)
                             }
                         ) {
                             Icon(Icons.Outlined.FormatListBulleted, contentDescription = "List")
                         }
-                        IconButton(onClick = { updateContentWithHistory(content + "\n```\ncode\n```\n") }) {
+                        IconButton(onClick = { wrapSelection("\n```\n", "\n```\n", "code") }) {
                             Icon(Icons.Outlined.Code, contentDescription = "Code block")
                         }
                         TextButton(
                             onClick = {
-                                val prefix = if (content.isEmpty() || content.endsWith("\n")) "## " else "\n## "
-                                updateContentWithHistory(content + prefix)
+                                val raw = contentValue.text
+                                val pos = contentValue.selection.min.coerceIn(0, raw.length)
+                                val prefix = if (pos == 0 || raw[pos - 1] == '\n') "## " else "\n## "
+                                insertAtCursor(prefix)
                             }
                         ) {
                             Text("H2")
@@ -461,9 +536,9 @@ fun NoteEditorDialog(
                     }
 
                     OutlinedTextField(
-                        value = content,
+                        value = contentValue,
                         onValueChange = {
-                            updateContentWithHistory(it)
+                            updateContentValue(it)
                             if (showError) showError = false
                         },
                         label = { Text(strings.contentHint) },
@@ -1069,7 +1144,7 @@ fun NoteEditorDialog(
             sourceText = content,
             isRtl = isRtl,
             onApply = { updated, count ->
-                updateContentWithHistory(updated)
+                updateContentText(updated)
                 editorNotice = if (isRtl) "$count مورد جایگزین شد." else "Replaced $count occurrence(s)."
             },
             onDismiss = { showSearchReplaceDialog = false }
@@ -1093,7 +1168,7 @@ fun NoteEditorDialog(
             sourceText = content,
             isRtl = isRtl,
             onApply = { updated ->
-                updateContentWithHistory(updated)
+                updateContentText(updated)
                 editorNotice = if (isRtl) "تغییر متن اعمال شد." else "Text transform applied."
             },
             onDismiss = { showTextCaseDialog = false }
