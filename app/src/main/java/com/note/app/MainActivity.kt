@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
@@ -49,14 +50,19 @@ import com.note.app.sync.CloudSyncManager
 import com.note.app.ui.i18n.stringsFor
 import com.note.app.ui.screens.CloudSyncDialog
 import com.note.app.ui.screens.HomeScreen
+import com.note.app.ui.screens.NoteEditorDialog
 import com.note.app.ui.screens.PinLockScreen
+import com.note.app.ui.screens.SyncLogDialog
+import com.note.app.ui.screens.SyncLogEntry
 import com.note.app.ui.theme.NoteTheme
+import com.note.app.util.BiometricHelper
+import com.note.app.widget.AliNoteWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private companion object {
         const val CRASH_PREFS = "app_crash_log"
@@ -66,7 +72,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // ثبت خودکار خطای کرش برای نمایش در اجرای بعدی
         val crashPrefs = getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -95,14 +100,17 @@ class MainActivity : ComponentActivity() {
             var isPinSetupOpen by remember { mutableStateOf(false) }
             var statusMessage by remember { mutableStateOf<String?>(null) }
             var pendingExportNotes by remember { mutableStateOf<List<Note>>(emptyList()) }
+            var openQuickNewEditor by remember { mutableStateOf(false) }
 
             var isCloudSyncOpen by remember { mutableStateOf(false) }
+            var isSyncLogOpen by remember { mutableStateOf(false) }
             var isSyncing by remember { mutableStateOf(false) }
             var syncServerUrl by remember { mutableStateOf(prefs.getSyncServerUrl()) }
             var syncApiKey by remember { mutableStateOf(prefs.getSyncApiKey()) }
             var syncUserId by remember { mutableStateOf(prefs.getSyncUserId()) }
             var autoSyncEnabled by remember { mutableStateOf(prefs.isAutoSyncEnabled()) }
             var lastSyncAt by remember { mutableLongStateOf(prefs.getLastSyncAt()) }
+            val syncLogs = remember { mutableStateListOf<SyncLogEntry>() }
 
             var isGridView by remember { mutableStateOf(prefs.isGridView()) }
             var fontScale by remember { mutableFloatStateOf(prefs.getFontScale()) }
@@ -113,7 +121,28 @@ class MainActivity : ComponentActivity() {
             val isRtl = language == AppLanguage.FA
             val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-            // قفل خودکار برنامه هنگام بازگشت از پس‌زمینه
+            fun addSyncLog(action: String, success: Boolean, message: String) {
+                syncLogs.add(SyncLogEntry(System.currentTimeMillis(), action, success, message))
+                if (syncLogs.size > 40) syncLogs.removeAt(0)
+            }
+
+            fun refreshWidget() {
+                AliNoteWidgetProvider.refreshAll(this@MainActivity)
+            }
+
+            // نمایش خودکار اثر انگشت وقتی برنامه قفل است
+            LaunchedEffect(isUnlocked, isPinEnabled) {
+                if (!isUnlocked && isPinEnabled && BiometricHelper.canAuthenticate(this@MainActivity)) {
+                    BiometricHelper.showPrompt(
+                        activity = this@MainActivity,
+                        title = if (isRtl) "باز کردن ali note" else "Unlock ali note",
+                        subtitle = if (isRtl) "با اثر انگشت وارد شوید" else "Authenticate with biometrics",
+                        negativeText = if (isRtl) "استفاده از رمز" else "Use PIN",
+                        onSuccess = { isUnlocked = true }
+                    )
+                }
+            }
+
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner, isPinEnabled, autoLockMinutes) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -141,9 +170,10 @@ class MainActivity : ComponentActivity() {
                 return "$prefix (${e.javaClass.simpleName}: $detail)"
             }
 
-            fun triggerAutoSyncIfEnabled(currentNotes: List<Note>) {
-                if (!prefs.isAutoSyncEnabled()) return
+            fun performPush(currentNotes: List<Note>, isAuto: Boolean) {
                 val snapshot = repository.exportNotesAsJson(currentNotes)
+                val actionLabel = if (isAuto) "Auto-Sync" else "Push"
+                if (!isAuto) isSyncing = true
                 lifecycleScope.launch {
                     try {
                         val result = withContext(Dispatchers.IO) {
@@ -154,32 +184,53 @@ class MainActivity : ComponentActivity() {
                                 notesJson = snapshot
                             )
                         }
+                        if (!isAuto) isSyncing = false
+                        addSyncLog(actionLabel, result.success, result.message)
                         if (result.success) {
                             val now = System.currentTimeMillis()
                             prefs.setLastSyncAt(now)
                             lastSyncAt = now
-                        } else {
-                            statusMessage = "Auto-Sync: ${result.message}"
+                            if (!isAuto) isCloudSyncOpen = false
+                        }
+                        if (!isAuto || !result.success) {
+                            statusMessage = "$actionLabel: ${result.message}"
                         }
                     } catch (e: Exception) {
-                        statusMessage = formatError("Auto-Sync", e)
+                        if (!isAuto) isSyncing = false
+                        val msg = formatError(actionLabel, e)
+                        addSyncLog(actionLabel, false, msg)
+                        statusMessage = msg
                     }
                 }
             }
 
-            // دریافت متن و لینک اشتراک‌گذاری‌شده از برنامه‌های دیگر (ACTION_SEND)
+            fun triggerAutoSyncIfEnabled(currentNotes: List<Note>) {
+                if (!prefs.isAutoSyncEnabled()) return
+                performPush(currentNotes, isAuto = true)
+            }
+
+            // هندل کردن متن اشتراک‌گذاری‌شده (ACTION_SEND) و میانبر یادداشت سریع (ACTION_QUICK_NEW_NOTE)
             LaunchedEffect(Unit) {
-                if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-                    val sharedTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
-                    if (sharedText.isNotEmpty() || sharedTitle.isNotEmpty()) {
-                        val incoming = Note(
-                            title = sharedTitle.ifBlank { if (isRtl) "متن اشتراک‌گذاری‌شده" else "Shared Note" },
-                            content = sharedText
-                        )
-                        notes = repository.upsertNote(notes, incoming)
-                        triggerAutoSyncIfEnabled(notes)
-                        statusMessage = if (isRtl) "متن در یادداشت جدید ذخیره شد." else "Shared text saved as a new note."
+                when (intent?.action) {
+                    Intent.ACTION_SEND -> {
+                        if (intent.type == "text/plain") {
+                            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                            val sharedTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                            if (sharedText.isNotEmpty() || sharedTitle.isNotEmpty()) {
+                                val incoming = Note(
+                                    title = sharedTitle.ifBlank { if (isRtl) "متن اشتراک‌گذاری‌شده" else "Shared Note" },
+                                    content = sharedText
+                                )
+                                notes = repository.upsertNote(notes, incoming)
+                                refreshWidget()
+                                triggerAutoSyncIfEnabled(notes)
+                                statusMessage = if (isRtl) "متن در یادداشت جدید ذخیره شد." else "Shared text saved as a new note."
+                                intent.action = null
+                            }
+                        }
+                    }
+                    AliNoteWidgetProvider.ACTION_QUICK_NEW_NOTE -> {
+                        openQuickNewEditor = true
                         intent.action = null
                     }
                 }
@@ -277,6 +328,7 @@ class MainActivity : ComponentActivity() {
                         if (result != null) {
                             notes = result.first
                             notes.forEach { reminderScheduler.scheduleOrCancel(it) }
+                            refreshWidget()
                             statusMessage = strings.restoreSuccess(result.second)
                         } else {
                             statusMessage = strings.restoreError
@@ -404,20 +456,24 @@ class MainActivity : ComponentActivity() {
                                     }
                                     notes = repository.upsertNote(notes, note)
                                     reminderScheduler.scheduleOrCancel(note)
+                                    refreshWidget()
                                     triggerAutoSyncIfEnabled(notes)
                                 },
                                 onTogglePin = { noteId ->
                                     notes = repository.togglePin(notes, noteId)
+                                    refreshWidget()
                                 },
                                 onToggleLock = { noteId ->
                                     if (!isPinEnabled) {
                                         statusMessage = if (isRtl) "ابتدا قفل امنیتی (PIN) را فعال کنید." else "Enable PIN lock first."
                                     } else {
                                         notes = repository.toggleLock(notes, noteId)
+                                        refreshWidget()
                                     }
                                 },
                                 onDuplicateNote = { noteId ->
                                     notes = repository.duplicateNote(notes, noteId)
+                                    refreshWidget()
                                     statusMessage = if (isRtl) "نسخه کپی یادداشت ساخته شد." else "Note duplicated."
                                 },
                                 onRenameTag = { oldTag, newTag ->
@@ -431,13 +487,16 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onRestoreVersion = { noteId, version ->
                                     notes = repository.restoreVersion(notes, noteId, version)
+                                    refreshWidget()
                                 },
                                 onArchiveNote = { noteId, archived ->
                                     notes = repository.setArchived(notes, noteId, archived)
+                                    refreshWidget()
                                 },
                                 onTrashNote = { noteId, trashed ->
                                     if (trashed) reminderScheduler.cancel(noteId)
                                     notes = repository.setTrashed(notes, noteId, trashed)
+                                    refreshWidget()
                                 },
                                 onDeleteForever = { noteId ->
                                     reminderScheduler.cancel(noteId)
@@ -447,6 +506,7 @@ class MainActivity : ComponentActivity() {
                                         target.imagePaths.forEach { path -> try { File(path).delete() } catch (_: Exception) {} }
                                     }
                                     notes = repository.deletePermanently(notes, noteId)
+                                    refreshWidget()
                                 },
                                 onEmptyTrash = {
                                     notes.filter { it.isTrashed }.forEach { trashed ->
@@ -456,6 +516,7 @@ class MainActivity : ComponentActivity() {
                                         trashed.imagePaths.forEach { path -> try { File(path).delete() } catch (_: Exception) {} }
                                     }
                                     notes = repository.emptyTrash(notes)
+                                    refreshWidget()
                                 },
                                 onShareNote = { note ->
                                     val exported = repository.exportNotesAsText(listOf(note), strings.untitledNote)
@@ -529,6 +590,26 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
 
+                            if (openQuickNewEditor) {
+                                NoteEditorDialog(
+                                    initialNote = null,
+                                    themeMode = themeMode,
+                                    strings = strings,
+                                    onDismiss = { openQuickNewEditor = false },
+                                    onSave = { note ->
+                                        notes = repository.upsertNote(notes, note)
+                                        reminderScheduler.scheduleOrCancel(note)
+                                        refreshWidget()
+                                        triggerAutoSyncIfEnabled(notes)
+                                        openQuickNewEditor = false
+                                    },
+                                    onRestoreVersion = { noteId, version ->
+                                        notes = repository.restoreVersion(notes, noteId, version)
+                                        refreshWidget()
+                                    }
+                                )
+                            }
+
                             if (isCloudSyncOpen) {
                                 CloudSyncDialog(
                                     initialServerUrl = syncServerUrl,
@@ -560,32 +641,7 @@ class MainActivity : ComponentActivity() {
                                         syncServerUrl = prefs.getSyncServerUrl()
                                         syncApiKey = prefs.getSyncApiKey()
                                         syncUserId = prefs.getSyncUserId()
-
-                                        val notesSnapshot = repository.exportNotesAsJson(notes)
-                                        isSyncing = true
-                                        lifecycleScope.launch {
-                                            try {
-                                                val result = withContext(Dispatchers.IO) {
-                                                    CloudSyncManager.pushNotes(
-                                                        serverUrl = syncServerUrl,
-                                                        apiKey = syncApiKey,
-                                                        userId = syncUserId,
-                                                        notesJson = notesSnapshot
-                                                    )
-                                                }
-                                                isSyncing = false
-                                                if (result.success) {
-                                                    val now = System.currentTimeMillis()
-                                                    prefs.setLastSyncAt(now)
-                                                    lastSyncAt = now
-                                                    isCloudSyncOpen = false
-                                                }
-                                                statusMessage = result.message
-                                            } catch (e: Exception) {
-                                                isSyncing = false
-                                                statusMessage = formatError("Push Error", e)
-                                            }
-                                        }
+                                        performPush(notes, isAuto = false)
                                     },
                                     onPullFromCloud = { url, apiKey, userId ->
                                         prefs.setSyncServerUrl(url)
@@ -606,11 +662,13 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                                 isSyncing = false
+                                                addSyncLog("Pull", result.success, result.message)
                                                 if (result.success && !result.remoteNotesJson.isNullOrBlank()) {
                                                     val merged = repository.importNotesFromJson(notes, result.remoteNotesJson)
                                                     if (merged != null) {
                                                         notes = merged.first
                                                         notes.forEach { reminderScheduler.scheduleOrCancel(it) }
+                                                        refreshWidget()
                                                         val now = System.currentTimeMillis()
                                                         prefs.setLastSyncAt(now)
                                                         lastSyncAt = now
@@ -624,10 +682,22 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             } catch (e: Exception) {
                                                 isSyncing = false
-                                                statusMessage = formatError("Pull Error", e)
+                                                val msg = formatError("Pull Error", e)
+                                                addSyncLog("Pull", false, msg)
+                                                statusMessage = msg
                                             }
                                         }
                                     }
+                                )
+                            }
+
+                            if (isSyncLogOpen) {
+                                SyncLogDialog(
+                                    logs = syncLogs,
+                                    isRtl = isRtl,
+                                    onRetryPush = { performPush(notes, isAuto = false) },
+                                    onClearLogs = { syncLogs.clear() },
+                                    onDismiss = { isSyncLogOpen = false }
                                 )
                             }
                         }
