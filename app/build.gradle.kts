@@ -21,13 +21,13 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_PATH") ?: "release.jks"
+            val keystorePath = System.getenv("KEYSTORE_PATH") ?: "release.keystore"
             val storeFileObj = file(keystorePath)
             if (storeFileObj.exists()) {
                 storeFile = storeFileObj
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = System.getenv("STORE_PASS")
+                keyAlias = System.getenv("ALIAS_NAME")
+                keyPassword = System.getenv("KEY_PASS")
             }
         }
     }
